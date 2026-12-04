@@ -124,6 +124,19 @@ index c8f2b68..c16db2d 100644
 -invoke_tests "Tools" "Homebrew"
 +sudo env HELPER_SCRIPTS="$HELPER_SCRIPTS" INSTALLER_SCRIPT_FOLDER="$INSTALLER_SCRIPT_FOLDER" invoke_tests "Tools" "Homebrew"
 +sudo rm -rf ${HOME}/.local
+diff --git a/images/ubuntu/scripts/build/install-kotlin.sh b/images/ubuntu/scripts/build/install-kotlin.sh
+index 7b35212..cfcbff3 100644
+--- a/images/ubuntu/scripts/build/install-kotlin.sh
++++ b/images/ubuntu/scripts/build/install-kotlin.sh
+@@ -9,7 +9,7 @@
+ source $HELPER_SCRIPTS/install.sh
+ 
+ KOTLIN_ROOT="/usr/share"
+-download_url=$(resolve_github_release_asset_url "JetBrains/kotlin" "contains(\"kotlin-compiler\") and endswith(\".zip\")" "latest")
++download_url=$(resolve_github_release_asset_url "JetBrains/kotlin" "test(\"/kotlin-compiler-[0-9][0-9.]*zip$\")" "$(get_toolset_value '.kotlin.version')")
+ archive_path=$(download_with_retry "$download_url")
+ 
+ # Supply chain security - Kotlin
 diff --git a/images/ubuntu/scripts/docs-gen/Generate-SoftwareReport.ps1 b/images/ubuntu/scripts/docs-gen/Generate-SoftwareReport.ps1
 index c94f5e3..f46bcc3 100644
 --- a/images/ubuntu/scripts/docs-gen/Generate-SoftwareReport.ps1
@@ -899,3 +912,50 @@ index e13c890..a0fc7d3 100644
 -
 -  security_group_id = var.aws_security_group_id != "" ? var.aws_security_group_id : null
  }
+diff --git a/images/ubuntu/toolsets/toolset-2204.json b/images/ubuntu/toolsets/toolset-2204.json
+index 3f7ddbc..80e6883 100644
+--- a/images/ubuntu/toolsets/toolset-2204.json
++++ b/images/ubuntu/toolsets/toolset-2204.json
+@@ -74,6 +74,14 @@
+         "versions": [ "8", "11", "17", "21", "25"],
+         "maven": "3"
+     },
++    "kotlin": {
++        "version": "2.4.21",
++        "pinnedDetails": {
++            "reason": "Kotlin 2.5.0 and later fail to run on JDK below 17, and the default Java on this image is 11",
++            "link": "https://github.com/actions/runner-images/pull/15451",
++            "review-at": "2027-03-01"
++        }
++    },
+     "android": {
+         "cmdline-tools": "commandlinetools-linux-9477386_latest.zip",
+         "platform_min_version": "34",
+diff --git a/images/ubuntu/toolsets/toolset-2404.json b/images/ubuntu/toolsets/toolset-2404.json
+index cc37bd4..52bd011 100644
+--- a/images/ubuntu/toolsets/toolset-2404.json
++++ b/images/ubuntu/toolsets/toolset-2404.json
+@@ -72,6 +72,9 @@
+         "versions": [ "8", "11", "17", "21", "25"],
+         "maven": "3"
+     },
++    "kotlin": {
++        "version": "latest"
++    },
+     "android": {
+         "cmdline-tools": "commandlinetools-linux-11076708_latest.zip",
+         "platform_min_version": "34",
+diff --git a/images/ubuntu/toolsets/toolset-2604.json b/images/ubuntu/toolsets/toolset-2604.json
+index a5f51bc..4eb39ca 100644
+--- a/images/ubuntu/toolsets/toolset-2604.json
++++ b/images/ubuntu/toolsets/toolset-2604.json
+@@ -72,6 +72,9 @@
+         "versions": [ "11", "17", "21", "25" ],
+         "maven": "3.9.15"
+     },
++    "kotlin": {
++        "version": "latest"
++    },
+     "android": {
+         "cmdline-tools": "commandlinetools-linux-14742923_latest.zip",
+         "platform_min_version": "34",
