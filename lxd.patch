@@ -23,36 +23,44 @@ index 294c8f1..bfc2895 100644
 +UserId=$(cut -d: -f1,3 /etc/passwd | grep "runner:" | cut -d: -f2)
  loginctl enable-linger $UserId
 diff --git a/images/ubuntu/scripts/build/configure-environment.sh b/images/ubuntu/scripts/build/configure-environment.sh
-index 6f40fc7..eebeb8e 100644
+index 029a957..b4be01a 100644
 --- a/images/ubuntu/scripts/build/configure-environment.sh
 +++ b/images/ubuntu/scripts/build/configure-environment.sh
-@@ -85,16 +85,16 @@ fi
+@@ -87,18 +87,21 @@ fi
  # ephemeral, so losing recent writes on an unclean shutdown is acceptable.
  # data= and journal_async_commit can only be set on the initial mount performed by the initramfs,
  # so they have to be passed through rootflags on the kernel command line rather than through fstab.
--root_fs_type=$(findmnt --noheadings --first-only --output FSTYPE --target /)
--if [[ "$root_fs_type" != "ext4" ]]; then
--    echo "Expected an ext4 root filesystem but found '${root_fs_type}', refusing to set ext4 rootflags"
--    exit 1
+-if [[ "${IMAGE_BUILD_TARGET:-}" != docker ]]; then
+-    root_fs_type=$(findmnt --noheadings --first-only --output FSTYPE --target /)
+-    if [[ "$root_fs_type" != "ext4" ]]; then
+-        echo "Expected an ext4 root filesystem but found '${root_fs_type}', refusing to set ext4 rootflags"
+-        exit 1
+-    fi
+-
+-    grub_dropin='/etc/default/grub.d/99-runner-performance.cfg'
+-    mkdir -p "$(dirname "$grub_dropin")"
+-    echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT rootflags=nobarrier,data=writeback,journal_async_commit,commit=30"' | tee "$grub_dropin"
+-    update-grub
 -fi
-+#root_fs_type=$(findmnt --noheadings --first-only --output FSTYPE --target /)
-+#if [[ "$root_fs_type" != "ext4" ]]; then
-+#    echo "Expected an ext4 root filesystem but found '${root_fs_type}', refusing to set ext4 rootflags"
-+#    exit 1
++# In an LXD build there is no real boot: update-grub would configure a kernel
++# this container never runs and the root filesystem is not what the drop-in
++# targets, so the ext4 rootflags/grub drop-in stays commented out.
++#if [[ "${IMAGE_BUILD_TARGET:-}" != docker ]]; then
++#    root_fs_type=$(findmnt --noheadings --first-only --output FSTYPE --target /)
++#    if [[ "$root_fs_type" != "ext4" ]]; then
++#        echo "Expected an ext4 root filesystem but found '${root_fs_type}', refusing to set ext4 rootflags"
++#        exit 1
++#    fi
++#
++#    grub_dropin='/etc/default/grub.d/99-runner-performance.cfg'
++#    mkdir -p "$(dirname "$grub_dropin")"
++#    echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT rootflags=nobarrier,data=writeback,journal_async_commit,commit=30"' | tee "$grub_dropin"
++#    update-grub
 +#fi
- 
--grub_dropin='/etc/default/grub.d/99-runner-performance.cfg'
--mkdir -p "$(dirname "$grub_dropin")"
--echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT rootflags=nobarrier,data=writeback,journal_async_commit,commit=30"' | tee "$grub_dropin"
--update-grub
-+#grub_dropin='/etc/default/grub.d/99-runner-performance.cfg'
-+#mkdir -p "$(dirname "$grub_dropin")"
-+#echo 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT rootflags=nobarrier,data=writeback,journal_async_commit,commit=30"' | tee "$grub_dropin"
-+#update-grub
  
  # Create symlink for tests running
  chmod +x $HELPER_SCRIPTS/invoke-tests.sh
-@@ -139,5 +139,5 @@ if is_ubuntu22; then
+@@ -145,5 +148,5 @@ if is_ubuntu22; then
  fi
  
  # Disable man-db auto update
@@ -151,7 +159,7 @@ index 42925d7..59234b0 100644
          Get-Content $sourcesFile -Raw | Should -Match ([regex]::Escape("mirror+file:/etc/apt/apt-mirrors.txt"))
      }
 diff --git a/images/ubuntu/scripts/tests/System.Tests.ps1 b/images/ubuntu/scripts/tests/System.Tests.ps1
-index aeb2d21..fba4f1e 100644
+index 230b16e..1e46f0d 100644
 --- a/images/ubuntu/scripts/tests/System.Tests.ps1
 +++ b/images/ubuntu/scripts/tests/System.Tests.ps1
 @@ -6,7 +6,8 @@ Describe "Disk free space" -Skip:(-not [String]::IsNullOrEmpty($env:AGENT_NAME)
@@ -179,23 +187,27 @@ index aeb2d21..fba4f1e 100644
          @{ Name = "fs.inotify.max_user_watches"; Value = "655360" }
          @{ Name = "fs.inotify.max_user_instances"; Value = "1280" }
          @{ Name = "vm.mmap_rnd_bits"; Value = "28" }
-@@ -87,7 +94,10 @@ Describe "ReadAhead udev rule" -Skip:(Test-IsUbuntu22) {
+@@ -87,8 +94,10 @@ Describe "ReadAhead udev rule" -Skip:(Test-IsUbuntu22) {
          $content | Should -Match 'ATTR\{queue/read_ahead_kb\}="128"'
      }
  
--    It "All SCSI and NVMe devices have read_ahead_kb set to 128" {
+-    # In the Docker build, /sys/block reflects the build host's disks.
+-    It "All SCSI and NVMe devices have read_ahead_kb set to 128" -Skip:($env:IMAGE_BUILD_TARGET -eq "docker") {
 +    # In an LXD container /sys/block exposes the host's block devices with the
 +    # host's values, so this assertion measures the build host rather than the
-+    # image (128 on some runners, 65536 on others).
++    # image (same reason upstream skips it for the Docker build).
 +    It "All SCSI and NVMe devices have read_ahead_kb set to 128" -Skip {
          $devices = Get-ChildItem "/sys/block/sd*/queue/read_ahead_kb", "/sys/block/nvme*n*/queue/read_ahead_kb" -ErrorAction SilentlyContinue
          $devices | Should -Not -BeNullOrEmpty -Because "there should be at least one sd* or nvme* block device"
          foreach ($dev in $devices) {
-@@ -97,7 +107,7 @@ Describe "ReadAhead udev rule" -Skip:(Test-IsUbuntu22) {
+@@ -98,8 +107,9 @@ Describe "ReadAhead udev rule" -Skip:(Test-IsUbuntu22) {
      }
  }
  
--Describe "Root filesystem performance options" {
+-# The Docker build does not configure GRUB or boot its own kernel and root filesystem.
+-Describe "Root filesystem performance options" -Skip:($env:IMAGE_BUILD_TARGET -eq "docker") {
++# The LXD build (like the Docker build) does not configure GRUB or boot its own
++# kernel and root filesystem.
 +Describe "Root filesystem performance options" -Skip {
      It "GRUB drop-in sets the root filesystem mount options" {
          $content = Get-Content "/etc/default/grub.d/99-runner-performance.cfg" -Raw
@@ -584,22 +596,27 @@ index 89d23d4..0a7362f 100644
  
    provisioner "shell" {
 diff --git a/images/ubuntu/templates/build.ubuntu-26_04.pkr.hcl b/images/ubuntu/templates/build.ubuntu-26_04.pkr.hcl
-index 841d2db..27bf9dd 100644
+index 6bf30a4..070f35a 100644
 --- a/images/ubuntu/templates/build.ubuntu-26_04.pkr.hcl
 +++ b/images/ubuntu/templates/build.ubuntu-26_04.pkr.hcl
-@@ -1,6 +1,23 @@
+@@ -1,13 +1,29 @@
 +source "lxd" "build_image_26_04" {
 +  image          = "ubuntu:resolute"
 +  container_name = "packer-lxd"
 +  skip_publish   = true
 +}
 +
+ locals {
+   ubuntu26_shell_command = var.cloud_provider == "docker" ? "{{ .Vars }} bash ${var.helper_script_folder}/run-docker-provisioner.sh ${var.install_user} bash -e {{ .Path }}" : "sudo sh -c '{{ .Vars }} {{ .Path }}'"
+   ubuntu26_pwsh_command  = var.cloud_provider == "docker" ? "{{ .Vars }} bash ${var.helper_script_folder}/run-docker-provisioner.sh ${var.install_user} pwsh -File {{ .Path }}" : "sudo sh -c '{{ .Vars }} pwsh -f {{ .Path }}'"
+ }
+ 
  build {
--  sources = var.cloud_provider == "aws" ? ["source.amazon-ebs.image"] : ["source.azure-arm.image"]
--  name    = "ubuntu-26_04"
+-  # For Docker, ADC stages this build with the shared variables and its own source.
+-  sources = var.cloud_provider == "docker" ? ["source.docker.image"] : var.cloud_provider == "aws" ? ["source.amazon-ebs.image"] : ["source.azure-arm.image"]
 +  sources = ["source.lxd.build_image_26_04"]
-+  name = "ubuntu-26_04"
-+
+   name    = "ubuntu-26_04"
+ 
 +  provisioner "shell" {
 +    environment_vars = ["DEBIAN_FRONTEND=noninteractive"]
 +    execute_command = "sudo sh -c '{{ .Vars }} {{ .Path }}'"
@@ -610,10 +627,11 @@ index 841d2db..27bf9dd 100644
 +      "echo 'runner ALL=(ALL) NOPASSWD:ALL' >> /etc/sudoers"
 +    ]
 +  }
- 
++
    provisioner "shell" {
+     except          = ["docker.image"]
      execute_command = "sudo sh -c '{{ .Vars }} {{ .Path }}'"
-@@ -9,7 +26,14 @@ build {
+@@ -16,7 +32,14 @@ build {
  
    provisioner "file" {
      destination = "${var.helper_script_folder}"
@@ -629,7 +647,7 @@ index 841d2db..27bf9dd 100644
    }
  
    provisioner "shell" {
-@@ -34,21 +58,27 @@ build {
+@@ -42,21 +65,27 @@ build {
  
    provisioner "file" {
      destination = "${var.installer_script_folder}"
@@ -646,9 +664,11 @@ index 841d2db..27bf9dd 100644
 -    ]
 +    destination = "/imagegeneration/post-gen"
 +    source      = "${path.root}/../assets/post-gen/"
-+  }
-+
-+  provisioner "file" {
+   }
+ 
+   provisioner "file" {
+-    destination = "${var.image_folder}/docs-gen/"
+-    source      = "${path.root}/../../../helpers/software-report-base"
 +    destination = "/imagegeneration/tests"
 +    source      = "${path.root}/../scripts/tests/"
 +  }
@@ -656,17 +676,15 @@ index 841d2db..27bf9dd 100644
 +  provisioner "file" {
 +    destination = "/imagegeneration/docs-gen"
 +    source      = "${path.root}/../scripts/docs-gen/"
-   }
- 
-   provisioner "file" {
--    destination = "${var.image_folder}/docs-gen/"
--    source      = "${path.root}/../../../helpers/software-report-base"
++  }
++
++  provisioner "file" {
 +    destination = "${var.image_folder}/docs-gen/software-report-base"
 +    source      = "${path.root}/../../../helpers/software-report-base/"
    }
  
    provisioner "file" {
-@@ -56,6 +86,13 @@ build {
+@@ -64,6 +93,13 @@ build {
      source      = "${path.root}/../toolsets/toolset-2604.json"
    }
  
@@ -680,7 +698,7 @@ index 841d2db..27bf9dd 100644
    provisioner "shell" {
      execute_command = "sudo sh -c '{{ .Vars }} {{ .Path }}'"
      inline = [
-@@ -149,12 +186,27 @@ build {
+@@ -157,12 +193,27 @@ build {
      ]
    }
  
@@ -694,7 +712,7 @@ index 841d2db..27bf9dd 100644
 +
    provisioner "shell" {
      environment_vars = ["HELPER_SCRIPTS=${var.helper_script_folder}", "INSTALLER_SCRIPT_FOLDER=${var.installer_script_folder}"]
-     execute_command  = "sudo sh -c '{{ .Vars }} {{ .Path }}'"
+     execute_command  = local.ubuntu26_shell_command
      scripts          = ["${path.root}/../scripts/build/install-docker.sh"]
    }
  
@@ -707,21 +725,22 @@ index 841d2db..27bf9dd 100644
 +
    provisioner "shell" {
      environment_vars = ["HELPER_SCRIPTS=${var.helper_script_folder}", "INSTALLER_SCRIPT_FOLDER=${var.installer_script_folder}"]
-     execute_command  = "sudo sh -c '{{ .Vars }} pwsh -f {{ .Path }}'"
-@@ -169,7 +221,7 @@ build {
+     execute_command  = local.ubuntu26_pwsh_command
+@@ -177,7 +228,7 @@ build {
  
    provisioner "shell" {
      environment_vars = ["HELPER_SCRIPTS=${var.helper_script_folder}", "DEBIAN_FRONTEND=noninteractive", "INSTALLER_SCRIPT_FOLDER=${var.installer_script_folder}"]
--    execute_command  = "/bin/sh -c '{{ .Vars }} {{ .Path }}'"
+-    execute_command  = var.cloud_provider == "docker" ? "sudo --user ${var.install_user} --set-home sh -c '{{ .Vars }} NONINTERACTIVE=1 bash -e -s' < {{ .Path }}" : "/bin/sh -c '{{ .Vars }} {{ .Path }}'"
 +    execute_command  = "sudo -u runner /bin/sh -c '{{ .Vars }} {{ .Path }}'"
      scripts          = ["${path.root}/../scripts/build/install-homebrew.sh"]
    }
  
-@@ -198,16 +250,23 @@ build {
+@@ -208,9 +259,15 @@ build {
    }
  
    provisioner "shell" {
 -    environment_vars = ["IMAGE_VERSION=${var.image_version}", "INSTALLER_SCRIPT_FOLDER=${var.installer_script_folder}"]
+-    execute_command  = var.cloud_provider == "docker" ? local.ubuntu26_shell_command : "chmod +x {{ .Path }}; {{ .Vars }} {{ .Path }}"
 -    inline           = ["pwsh -File ${var.image_folder}/SoftwareReport/Generate-SoftwareReport.ps1 -OutputDirectory ${var.image_folder}", "pwsh -File ${var.image_folder}/tests/RunAll-Tests.ps1 -OutputDirectory ${var.image_folder}"]
 +    execute_command  = "chmod +x {{ .Path }}; {{ .Vars }} bash -l {{ .Path }}"
 +    environment_vars = ["IMAGE_VERSION=${var.image_version}", "INSTALLER_SCRIPT_FOLDER=${var.installer_script_folder}", "AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache"]
@@ -733,27 +752,17 @@ index 841d2db..27bf9dd 100644
 +      "sudo su runner bash -lc 'IMAGE_VERSION=${var.image_version} INSTALLER_SCRIPT_FOLDER=${var.installer_script_folder} AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache pwsh -File ${var.image_folder}/tests/RunAll-Tests.ps1 -OutputDirectory ${var.image_folder}'"
 +    ]
    }
--
-+  
-   provisioner "file" {
-     destination = "${path.root}/../Ubuntu2604-Readme.md"
-     direction   = "download"
-     source      = "${var.image_folder}/software-report.md"
-   }
--
-+  
-   provisioner "file" {
-     destination = "${path.root}/../software-report.json"
-     direction   = "download"
-@@ -228,7 +287,7 @@ build {
  
+   provisioner "file" {
+@@ -241,7 +298,7 @@ build {
    provisioner "shell" {
+     except          = ["docker.image"]
      execute_command = "sudo sh -c '{{ .Vars }} {{ .Path }}'"
 -    inline          = ["sleep 30", "if [ -x /usr/sbin/waagent ] && [ -f /etc/waagent.conf ]; then /usr/sbin/waagent -force -deprovision+user; fi && export HISTSIZE=0 && sync"]
 +    inline          = ["export HISTSIZE=0 && sync"]
    }
  
- }
+   post-processor "manifest" {
 diff --git a/images/ubuntu/templates/locals.ubuntu.pkr.hcl b/images/ubuntu/templates/locals.ubuntu.pkr.hcl
 index efd76e4..e69de29 100644
 --- a/images/ubuntu/templates/locals.ubuntu.pkr.hcl
